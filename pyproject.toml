@@ -1,0 +1,52 @@
+[project]
+name = "offline-wiki-mcp"
+version = "0.1.0"
+description = "Search and read offline Wikipedia and other Kiwix archives over MCP"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE.md"]
+requires-python = ">=3.13"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "anyio==4.16.0",
+    "beautifulsoup4==4.15.0",
+    "html2text==2025.4.15",
+    "libzim==4.1.0",
+    "mcp==2.3.0",
+    "starlette==1.10.0",
+    "uvicorn==0.57.0",
+]
+
+[project.scripts]
+offline-wiki-download = "offline_wiki.download.cli:main"
+
+[dependency-groups]
+dev = ["pyright==1.1.414", "pytest==9.2.0", "ruff==0.17.7", "shellcheck-py==0.11.0.1"]
+
+[build-system]
+requires = ["uv_build==0.13.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "offline_wiki"
+
+[tool.uv]
+# Leaves time for a bad release to be noticed before it can be locked here.
+exclude-newer = "7 days"
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "strict"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["container: builds the image and runs it with Docker"]
+addopts = "-m 'not container'"

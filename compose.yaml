@@ -1,0 +1,100 @@
+# Settings go in a file named .env next to this one. See .env.example.
+name: offline-wiki
+
+x-hardened: &hardened
+  user: "${OFFLINE_WIKI_UID:-1000}:${OFFLINE_WIKI_GID:-1000}"
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  server:
+    <<: *hardened
+    build: .
+    image: offline-wiki-mcp:0.1.0
+    restart: unless-stopped
+    environment:
+      OFFLINE_WIKI_TOKEN: "${OFFLINE_WIKI_TOKEN:-}"
+      OFFLINE_WIKI_ALLOWED_HOSTS: "${OFFLINE_WIKI_ALLOWED_HOSTS:-}"
+      OFFLINE_WIKI_EXEC_LIMIT: "${OFFLINE_WIKI_EXEC_LIMIT:-600}"
+      OFFLINE_WIKI_MAX_CHARS: "${OFFLINE_WIKI_MAX_CHARS:-500000}"
+    volumes:
+      - "${OFFLINE_WIKI_DIR:-./archives}:/archives:ro"
+    tmpfs: ["/tmp:size=64m"]
+    # This computer only. To share it, put a proxy with HTTPS in front rather than changing the address:
+    # an address that doesn't exist yet when Docker starts leaves the container without a network.
+    ports:
+      - "127.0.0.1:${OFFLINE_WIKI_PORT:-8003}:8000"
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 128
+
+  # Runs once and exits: docker compose run --rm download get simple-wikipedia
+  download:
+    <<: *hardened
+    profiles: [download]
+    build: .
+    image: offline-wiki-mcp:0.1.0
+    entrypoint: ["offline-wiki-download"]
+    command: ["list"]
+    healthcheck: { disable: true }
+    volumes:
+      - "${OFFLINE_WIKI_DIR:-./archives}:/archives"
+    cpus: 2
+    mem_limit: 512m
+    pids_limit: 64
+
+  # Optional, for people: browse the archives at http://127.0.0.1:8484. Start it with --profile web.
+  # Restart it after adding an archive. The image is version 3.8.2. The registry deletes images that lose
+  # their tag, so if this one is gone, take the digest of the newest version that is a week old.
+  web:
+    <<: *hardened
+    profiles: [web]
+    image: ghcr.io/kiwix/kiwix-tools:3.8.2@sha256:2914a200ff64e0861c82733010eb7583d17334dde4d7248b9d9aa7b2f7b5a36d
+    restart: unless-stopped
+    command: ["/bin/sh", "-c", "exec kiwix-serve --port 8080 /archives/*.zim"]
+    volumes:
+      - "${OFFLINE_WIKI_DIR:-./archives}:/archives:ro"
+    ports:
+      - "127.0.0.1:${OFFLINE_WIKI_WEB_PORT:-8484}:8080"
+    cpus: 2
+    mem_limit: 1g
+    pids_limit: 128
+
+  # Optional, for agents: openzim-mcp, with more tools and longer answers. Start it with --profile full.
+  # It needs OFFLINE_WIKI_TOKEN. Without one it isn't started at all, see below.
+  full:
+    <<: *hardened
+    profiles: [full]
+    image: &openzim ghcr.io/cameronrye/openzim-mcp@sha256:7f4f49274ae755f775832bfa8544028ce30e87c5760f000243bb78522e4b5eab
+    restart: unless-stopped
+    depends_on:
+      full-needs-a-token: { condition: service_completed_successfully }
+    environment:
+      OPENZIM_MCP_AUTH_TOKEN: "${OFFLINE_WIKI_TOKEN:-}"
+      OPENZIM_MCP_TRANSPORT: http
+      OPENZIM_MCP_HOST: 0.0.0.0
+      OPENZIM_MCP_PORT: "8000"
+      OPENZIM_MCP_TOOL_MODE: advanced
+    volumes:
+      - "${OFFLINE_WIKI_DIR:-./archives}:/data:ro"
+    tmpfs: ["/tmp:size=64m"]
+    ports:
+      - "127.0.0.1:${OFFLINE_WIKI_FULL_PORT:-8002}:8000"
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 128
+
+  # openzim-mcp exits when it has no token, and Docker would restart it forever. A restart policy that
+  # gives up (on-failure) wouldn't bring it back after a reboot, so this check runs before it instead.
+  full-needs-a-token:
+    <<: *hardened
+    profiles: [full]
+    image: *openzim
+    restart: "no"
+    network_mode: none
+    environment:
+      TOKEN: "${OFFLINE_WIKI_TOKEN:-}"
+    entrypoint: ["python", "-c", "import os, sys; sys.exit(None if os.environ['TOKEN'].strip() else 'Set OFFLINE_WIKI_TOKEN in .env first.')"]
+    command: []
